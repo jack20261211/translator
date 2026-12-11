@@ -226,14 +226,35 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let rec=null,want=false,liveTimer=0,liveSeq=0,lastLive='';
 function setStatus(t,s){$('stT').textContent=t;$('stS').textContent=s||''}
 
+/* 实时预览：按小段翻译，翻好的段落固定不动，只在后面追加新的 */
+const liveCache=new Map();
+function liveChunks(text,toEn){
+  const t=text.trim();if(!t)return[];
+  if(toEn){ // 中文：按标点或每 12 个字切一段，最后几个字还可能被改，先不翻
+    const out=[];let cur='';
+    for(const ch of t){cur+=ch;if(/[，。？！、,.?!]/.test(ch)||cur.length>=12){out.push(cur);cur=''}}
+    return out;
+  }
+  const w=t.split(/\s+/);const out=[];
+  const stable=w.length-3; // 最后 3 个词还可能被改，先不翻
+  for(let k=0;k+7<=stable;k+=7)out.push(w.slice(k,k+7).join(' '));
+  return out;
+}
 function liveTranslate(text){
   clearTimeout(liveTimer);
   const toEn=$('lang').value.startsWith('zh');
   liveTimer=setTimeout(async()=>{
-    const tail=text.slice(-220);if(tail===lastLive)return;lastLive=tail;
-    const n=++liveSeq;
-    try{const r=await gtx(tail,toEn?'en':'zh-CN');if(n===liveSeq&&want)$('liveZh').textContent=r.text}catch(e){}
-  },450);
+    const n=liveSeq;
+    const parts=liveChunks(text,toEn);
+    const tl=toEn?'en':'zh-CN';
+    for(const p of parts){
+      const key=tl+'|'+p;
+      if(!liveCache.has(key)){try{liveCache.set(key,(await gtx(p,tl)).text)}catch(e){break}}
+      if(n!==liveSeq||!want)return;
+    }
+    const shown=[];for(const p of parts){const v=liveCache.get(tl+'|'+p);if(v==null)break;shown.push(v)}
+    $('liveZh').textContent=shown.join(toEn?' ':'');
+  },250);
 }
 
 function makeRec(){
@@ -247,7 +268,7 @@ function makeRec(){
       else interim+=txt;
     }
     $('live').textContent=interim;
-    if(interim.trim())liveTranslate(interim);else{$('liveZh').textContent='';lastLive=''}
+    if(interim.trim())liveTranslate(interim);else{liveSeq++;$('liveZh').textContent='';lastLive='';if(liveCache.size>300)liveCache.clear()}
   };
   r.onerror=e=>{
     if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false;setStatus('麦克风被拒绝','在地址栏左边的图标里允许麦克风，再点一次');}
