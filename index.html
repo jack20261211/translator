@@ -314,7 +314,7 @@ function liveChunks(text,toEn){
     return out;
   }
   const w=t.split(/\s+/);const out=[];
-  const stable=w.length-3; // 最后 3 个词还可能被改，先不翻
+  const stable=w.length-2; // 最后 2 个词还可能被改，先不固定
   for(let k=0;k+7<=stable;k+=7)out.push(w.slice(k,k+7).join(' '));
   return out;
 }
@@ -322,17 +322,23 @@ function liveTranslate(text){
   clearTimeout(liveTimer);
   const toEn=$('lang').value.startsWith('zh');
   liveTimer=setTimeout(async()=>{
-    const n=liveSeq;
+    const n=liveSeq,tl=toEn?'en':'zh-CN';
     const parts=liveChunks(text,toEn);
-    const tl=toEn?'en':'zh-CN';
+    const fixedLen=parts.join(toEn?'':' ').length;
+    let tail=toEn?text.trim().slice([...parts.join('')].length):text.trim().split(/\s+/).slice(parts.length*7).join(' ');
     for(const p of parts){
       const key=tl+'|'+p;
       if(!liveCache.has(key)){try{liveCache.set(key,(await gtx(p,tl)).text)}catch(e){break}}
       if(n!==liveSeq||!want)return;
     }
+    let tailTr='';
+    if(tail.trim()){try{tailTr=(await gtx(tail,tl)).text}catch(e){}}
+    if(n!==liveSeq||!want)return;
     const shown=[];for(const p of parts){const v=liveCache.get(tl+'|'+p);if(v==null)break;shown.push(v)}
-    $('liveZh').textContent=shown.join(toEn?' ':'');
-  },250);
+    const el=$('liveZh');const a=document.createElement('span');a.textContent=shown.join(toEn?' ':'');
+    const b=document.createElement('span');b.style.opacity='.55';b.textContent=(shown.length&&tailTr?(toEn?' ':''):'')+tailTr;
+    el.replaceChildren(a,b);
+  },200);
 }
 
 let buf='',bufLang='',bufTimer=0;
@@ -346,18 +352,44 @@ function buffer(txt,lang){
   if(size>=(zh?20:12)||(/[.?!。？！]$/.test(t)&&size>=(zh?8:6)))flushBuf();
   else bufTimer=setTimeout(flushBuf,2000);
 }
+/* 自己管理"哪些话已经翻过"：不管浏览器有没有给出句子结束信号，都能持续出新行 */
+let sessFull='',sessLang='en-IN',committed=0,idleTimer=0;
+function pendingText(){return sessFull.slice(committed)}
+function showPending(){
+  const t=pendingText().trim();
+  $('live').textContent=t;
+  if(t)liveTranslate(t);else{liveSeq++;$('liveZh').replaceChildren();if(liveCache.size>300)liveCache.clear()}
+}
+function commitUpTo(n){
+  const piece=sessFull.slice(committed,committed+n);committed+=n;liveSeq++;
+  if(piece.trim())for(const s2 of sentences(piece.trim()))add(s2,sessLang);
+  showPending();
+}
+function tryCommit(all){
+  const t=pendingText();if(!t.trim())return;
+  const zh=sessLang.startsWith('zh');
+  if(all){clearTimeout(idleTimer);commitUpTo(t.length);return}
+  // 有完整句子（句号/问号）就先翻
+  let cut=-1,m;const re=zh?/[。？！]/g:/[.?!](?=\s)/g;
+  while((m=re.exec(t))){const before=t.slice(0,m.index+1);const size=zh?before.trim().length:before.trim().split(/\s+/).length;if(size>=(zh?6:5))cut=m.index+1}
+  if(cut>0){commitUpTo(cut);return}
+  // 太长了还没停：先翻前面的，留最后几个词
+  if(zh){if(t.trim().length>=40)commitUpTo(t.length-6)}
+  else{const w=t.trim().split(/\s+/);if(w.length>=22){const keep=w.slice(-4).join(' ');const idx=t.lastIndexOf(keep);if(idx>0)commitUpTo(idx)}}
+}
 function makeRec(){
   const r=new SR();
   r.lang=$('lang').value;r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
   r.onresult=e=>{
-    let interim='';
-    for(let i=e.resultIndex;i<e.results.length;i++){
-      const res=e.results[i],txt=res[0].transcript;
-      if(res.isFinal)buffer(txt,r.lang)
-      else interim+=txt;
-    }
-    $('live').textContent=interim;
-    if(interim.trim())liveTranslate(interim);else{liveSeq++;$('liveZh').textContent='';lastLive='';if(liveCache.size>300)liveCache.clear()}
+    const zh=r.lang.startsWith('zh');
+    let full='';
+    for(let i=0;i<e.results.length;i++)full+=e.results[i][0].transcript+(zh?'':' ');
+    full=full.replace(/\s+/g,' ');
+    sessFull=full;sessLang=r.lang;
+    if(committed>full.length)committed=full.length;
+    showPending();
+    tryCommit(false);
+    clearTimeout(idleTimer);idleTimer=setTimeout(()=>tryCommit(true),1400);
   };
   r.onerror=e=>{
     if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false;setStatus('麦克风被拒绝','在地址栏左边的图标里允许麦克风，再点一次');}
@@ -370,7 +402,7 @@ function makeRec(){
     if(want){$('live').textContent='';kickAt=0;setTimeout(kick,150)}
     else{mic.classList.remove('on');$('live').textContent='';$('liveZh').textContent='';if($('stT').textContent==='正在听…')setStatus('已停止','点麦克风继续')}
   };
-  r.onstart=()=>{running=true;mic.classList.add('on');setStatus('正在听…','再点一次停止')};
+  r.onstart=()=>{tryCommit(true);sessFull='';committed=0;running=true;mic.classList.add('on');setStatus('正在听…','再点一次停止')};
   return r;
 }
 let running=false;
@@ -389,7 +421,7 @@ async function showMic(){
   }catch(e){el.textContent=''}
 }
 function startRec(){if(!SR)return;want=true;running=false;kickAt=0;kick();showMic()}
-function stopRec(){want=false;running=false;flushBuf();try{rec&&rec.stop()}catch(e){}mic.classList.remove('on');setStatus('已停止','点麦克风继续')}
+function stopRec(){want=false;running=false;tryCommit(true);try{rec&&rec.stop()}catch(e){}mic.classList.remove('on');setStatus('已停止','点麦克风继续')}
 
 if(!SR){setStatus('这个浏览器不支持语音识别','iPhone 请用 Safari 打开；电脑请用 Chrome；现在可以打字翻译');mic.style.opacity=.4}
 else if(location.protocol==='file:'){setStatus('点麦克风开始','第一次会问麦克风权限，点"允许"')}
