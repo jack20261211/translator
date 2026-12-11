@@ -95,6 +95,7 @@ main{padding:6px max(4vw,14px) 120px;max-width:1240px;margin:0 auto}
       <option value="hi-IN">听：印地语</option>
       <option value="ar-AE">听：阿拉伯语</option>
     </select>
+    <button id="aiBtn">AI 翻译</button>
     <button id="glossBtn">词库</button>
     <button id="copy">复制全部</button>
     <button id="save">导出文本</button>
@@ -114,6 +115,16 @@ main{padding:6px max(4vw,14px) 120px;max-width:1240px;margin:0 auto}
     <p style="font-size:14px;color:var(--mut);margin:6px 0 10px">每行一条，格式是 <b>听错的 = 正确的</b>。翻译前会先替换。<br>例：<code>Hasana = Hassana</code>　<code>gigascale = gigawatt scale</code>　<code>SPG = SPG（不翻译）</code><br>想让某个词在中文里固定译成什么，可以写：<code>EPC = EPC总承包</code></p>
     <textarea id="glossTxt" rows="10" style="width:100%;font-size:16px;border-radius:10px;border:1.5px solid var(--line);padding:10px;background:var(--bg);color:var(--ink)"></textarea>
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px"><button id="glossCancel">取消</button><button id="glossSave" style="background:var(--em);color:#fff;border-color:var(--em)">保存</button></div>
+  </div>
+</div>
+<style>#aiPanel:not([hidden]){display:grid}</style>
+<div id="aiPanel" hidden style="position:fixed;inset:0;background:#0008;z-index:20;place-items:center;padding:16px">
+  <div style="background:var(--bg);color:var(--ink);border-radius:14px;padding:18px;max-width:560px;width:100%">
+    <b style="font-size:18px">AI 翻译（DeepSeek）</b>
+    <p style="font-size:14px;color:var(--mut);margin:6px 0 10px">填入 DeepSeek 的 API 密钥后，翻译会改用 AI：结合上下文、纠正听错的英文、术语更准。<br>密钥只保存在<b>这台设备</b>的浏览器里，不会上传到网上。手机和电脑要各填一次。<br>不填或清空，就继续用免费的 Google 翻译。</p>
+    <input id="aiKey" type="password" autocomplete="off" placeholder="sk-..." style="width:100%;min-height:46px;font-size:16px;border-radius:10px;border:1.5px solid var(--line);padding:0 12px;background:var(--bg);color:var(--ink)">
+    <div id="aiMsg" style="font-size:14px;margin-top:8px;min-height:1.4em"></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap"><button id="aiClear">清除密钥</button><button id="aiCancel">取消</button><button id="aiSave" style="background:var(--em);color:#fff;border-color:var(--em)">保存并测试</button></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -154,7 +165,22 @@ async function tr(text,tl,guess){
     catch(e2){lastErr+=' | MyMemory: '+(e2.message||e2);throw e2}
   }
 }
+$('aiBtn').onclick=()=>{$('aiKey').value=dsKey;$('aiMsg').textContent='';$('aiPanel').hidden=false;$('aiKey').focus()};
+$('aiCancel').onclick=()=>{$('aiPanel').hidden=true};
+$('aiClear').onclick=()=>{dsKey='';try{localStorage.removeItem(KEY+'-dskey')}catch(e){}$('aiKey').value='';$('aiPanel').hidden=true;selfTest();toast('已清除，改回 Google 翻译')};
+$('aiSave').onclick=async()=>{
+  const k=$('aiKey').value.trim();const m=$('aiMsg');
+  if(!k){m.textContent='请先粘贴密钥';return}
+  m.style.color='var(--mut)';m.textContent='测试中…';
+  const old=dsKey;dsKey=k;
+  try{const v=await deepseek([{role:'user',content:'把 "Good morning" 翻成中文，只返回 JSON：{"zh":"..."}'}],50);
+    try{localStorage.setItem(KEY+'-dskey',k)}catch(e){}
+    m.style.color='var(--emd)';m.textContent='成功！测试结果「'+String(v.zh||'')+'」';
+    setTimeout(()=>{$('aiPanel').hidden=true},900);selfTest();
+  }catch(e){dsKey=old;m.style.color='#c62844';m.textContent='没成功：'+(e.message||e)}
+};
 async function selfTest(){
+  if(dsKey){const el=$('svc');el.textContent='翻译引擎：DeepSeek AI（实时预览仍用 Google）';el.style.color='var(--emd)';return}
   const el=$('svc');
   try{const r=await gtx('Good morning','zh-CN');el.textContent='翻译服务：正常（Google）测试结果「'+r.text+'」';el.style.color='var(--emd)'}
   catch(e){
@@ -162,7 +188,34 @@ async function selfTest(){
     catch(e2){el.textContent='翻译服务：连不上！Google: '+(e.message||e)+' | MyMemory: '+(e2.message||e2);el.style.color='#c62844'}
   }
 }
+/* ---------- DeepSeek AI 翻译（有密钥时使用） ---------- */
+let dsKey='';try{dsKey=localStorage.getItem(KEY+'-dskey')||''}catch(e){}
+async function deepseek(messages,maxTok){
+  const r=await fetch('https://api.deepseek.com/chat/completions',{method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+dsKey},
+    body:JSON.stringify({model:'deepseek-chat',messages,temperature:0.3,max_tokens:maxTok||600,response_format:{type:'json_object'}})});
+  if(!r.ok){let m='';try{m=(await r.json()).error.message}catch(e){}throw new Error('DeepSeek '+r.status+(r.status===401?' 密钥无效':r.status===402?' 余额不足':'')+(m&&r.status!==401&&r.status!==402?' '+m.slice(0,80):''))}
+  const j=await r.json();
+  return JSON.parse(j.choices[0].message.content);
+}
+async function aiTranslate(it){
+  const ctx=items.filter(x=>x.state==='done'&&x.ts<it.ts).slice(-5).map(x=>x.en||x.src).join('\n');
+  const terms=glossList().map(([a,b])=>a+' → '+b).join('\n');
+  const sys='你是商务会议的专业口译员，行业背景是中东地区的新能源与工程项目（光伏、储能、EPC 等）。输入是语音识别得到的一段话，说话人多为印度或中东口音的英语，也可能是中文普通话，偶尔夹杂印地语。语音识别会有错词、漏词、把术语或人名听错，请结合上下文推断真实意思。\n只返回 JSON：{"lang":"en|zh|hi|mixed","en":"...","zh":"..."}\n- en：通顺、正确的英文。原话是英文时，修正识别错误、去掉 uh/um/yeah yeah 等口头语和重复，但保持说话人的原意和原来的语序，不要扩写；原话是中文或印地语时，给出英文翻译。\n- zh：准确、自然的简体中文翻译，按原句的顺序翻，不要随意调换信息的前后位置；原话是中文时，zh 就是整理后的原话。\n- 数字、金额、日期、公司名、人名、项目名要准确，英文缩写（EPC、BESS、PPA、PV、MW、GW 等）保留不译。';
+  const user=(terms?'术语和纠错表（左边是常被听错或需要固定译法的词）：\n'+terms+'\n\n':'')+(ctx?'前文（只用来理解上下文，不要翻译）：\n'+ctx+'\n\n':'')+'要处理的这段话：\n'+(it.clean||it.src);
+  const v=await deepseek([{role:'system',content:sys},{role:'user',content:user}]);
+  const lang=String(v.lang||'en').toLowerCase();
+  it.lang=lang.startsWith('zh')?'zh':lang.slice(0,2);
+  it.en=String(v.en||'').trim();it.zh=String(v.zh||'').trim();
+  if(!it.en&&!it.zh)throw new Error('DeepSeek 没有返回内容');
+  it.ai=true;it.state='done';
+}
+
 async function translateItem(it){
+  if(dsKey){
+    try{await aiTranslate(it);return}
+    catch(e){lastErr=String(e.message||e);$('svc').textContent='AI 翻译出错（'+lastErr+'），这一句改用 Google 翻译';$('svc').style.color='#c62844'}
+  }
   const guess=it.heard||'en';
   const text=it.clean||it.src;
   const z=await tr(text,'zh-CN',guess);
@@ -195,7 +248,7 @@ function rowEl(it){
   const r=document.createElement('div');r.className='row';r.id='r'+it.id;
   const o=document.createElement('div');o.className='o';
   const t=document.createElement('time');t.textContent=hhmm(it.ts);
-  const g=document.createElement('small');g.textContent=LANG[it.lang]||'';
+  const g=document.createElement('small');g.textContent=(LANG[it.lang]||'')+(it.ai?' · AI':'');
   const main=document.createElement('span');main.className='en';
   main.textContent=it.state==='done'?(it.en||it.src):(it.clean||it.src);
   o.append(t,g,main);
