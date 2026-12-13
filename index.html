@@ -231,9 +231,9 @@ $('aiSave').onclick=async()=>{
   }catch(e){dsKey=old;m.style.color='#c62844';m.textContent='没成功：'+(e.message||e)}
 };
 async function selfTest(){
-  if(dsKey){const el=$('svc');el.textContent='翻译引擎：DeepSeek AI（实时预览仍用 Google）';el.style.color='var(--emd)';return}
+  if(dsKey){const el=$('svc');el.textContent='翻译引擎：DeepSeek AI（实时预览仍用 Google）';el.style.color='var(--emd)';el.style.fontWeight='400';return}
   const el=$('svc');
-  try{const r=await gtx('Good morning','zh-CN');el.textContent='翻译服务：正常（Google）测试结果「'+r.text+'」';el.style.color='var(--emd)'}
+  try{const r=await gtx('Good morning','zh-CN');el.textContent='⚠ 现在用的是免费 Google 翻译，不够准。点「AI 翻译」填入 DeepSeek 密钥会准很多（会议总结也需要它）';el.style.color='#c2410c';el.style.fontWeight='700'}
   catch(e){
     try{const r=await mym('Good morning','en','zh-CN');el.textContent='翻译服务：Google 连不上，用备用 MyMemory（'+r.text+'）';el.style.color='var(--emd)'}
     catch(e2){el.textContent='翻译服务：连不上！Google: '+(e.message||e)+' | MyMemory: '+(e2.message||e2);el.style.color='#c62844'}
@@ -487,10 +487,10 @@ function sentences(s){
   const out=[];let cur='';
   for(const p of parts){
     cur+=p;
-    if(cur.length>=70||/[。？！]$/.test(cur.trim())&&cur.length>=12){out.push(cur);cur=''}
+    if(cur.length>=260||/[。？！]$/.test(cur.trim())&&cur.length>=90){out.push(cur);cur=''}
   }
-  if(cur.trim()){if(out.length&&cur.length<15)out[out.length-1]+=cur;else out.push(cur)}
-  return out.flatMap(x=>{if(x.length<=220)return[x];const w=[];let b='';for(const t of x.split(' ')){if((b+' '+t).length>200){w.push(b);b=t}else b=b?b+' '+t:t}if(b)w.push(b);return w});
+  if(cur.trim()){if(out.length&&cur.length<80)out[out.length-1]+=cur;else out.push(cur)}
+  return out.flatMap(x=>{if(x.length<=600)return[x];const w=[];let b='';for(const t of x.split(' ')){if((b+' '+t).length>520){w.push(b);b=t}else b=b?b+' '+t:t}if(b)w.push(b);return w});
 }
 
 /* ---------- 语音识别（浏览器自带，会自动续录） ---------- */
@@ -564,12 +564,15 @@ function tryCommit(all){
   const zh=sessLang.startsWith('zh');
   if(all){clearTimeout(idleTimer);commitUpTo(t.length);return}
   // 有完整句子（句号/问号）就先翻
+  // 攒够两三整句（英文约 45 个词，中文约 70 个字）才翻，切在最后一个句号处
+  const total=zh?t.trim().length:t.trim().split(/\s+/).length;
+  if(total<(zh?70:45))return;
   let cut=-1,m;const re=zh?/[。？！]/g:/[.?!](?=\s)/g;
-  while((m=re.exec(t))){const before=t.slice(0,m.index+1);const size=zh?before.trim().length:before.trim().split(/\s+/).length;if(size>=(zh?6:5))cut=m.index+1}
+  while((m=re.exec(t))){const before=t.slice(0,m.index+1);const size=zh?before.trim().length:before.trim().split(/\s+/).length;if(size>=(zh?40:25))cut=m.index+1}
   if(cut>0){commitUpTo(cut);return}
-  // 太长了还没停：先翻前面的，留最后几个词
-  if(zh){if(t.trim().length>=40)commitUpTo(t.length-6)}
-  else{const w=t.trim().split(/\s+/);if(w.length>=22){const keep=w.slice(-4).join(' ');const idx=t.lastIndexOf(keep);if(idx>0)commitUpTo(idx)}}
+  // 一直没有句号、太长了：先翻前面的，留最后几个词
+  if(zh){if(t.trim().length>=130)commitUpTo(t.length-6)}
+  else{const w=t.trim().split(/\s+/);if(w.length>=80){const keep=w.slice(-4).join(' ');const idx=t.lastIndexOf(keep);if(idx>0)commitUpTo(idx)}}
 }
 function makeRec(){
   const r=new SR();
@@ -583,7 +586,7 @@ function makeRec(){
     if(committed>full.length)committed=full.length;
     showPending();
     tryCommit(false);
-    clearTimeout(idleTimer);idleTimer=setTimeout(()=>tryCommit(true),1400);
+    clearTimeout(idleTimer);idleTimer=setTimeout(()=>{const t=pendingText().trim();const n=sessLang.startsWith('zh')?t.length:t.split(/\s+/).length;if(n>=(sessLang.startsWith('zh')?30:18))tryCommit(true);else idleTimer=setTimeout(()=>tryCommit(true),3000)},1400);
   };
   r.onerror=e=>{
     if(e.error==='not-allowed'||e.error==='service-not-allowed'){want=false;setStatus('麦克风被拒绝','在地址栏左边的图标里允许麦克风，再点一次');}
