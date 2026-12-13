@@ -51,6 +51,28 @@ main{padding:6px max(4vw,14px) 120px;max-width:1240px;margin:0 auto}
 .say{border:0;background:none;min-height:28px;padding:0 4px;color:var(--emd);font-size:13px}
 .en{font-size:17px}.en .src{display:block;font-size:13px;color:var(--mut);margin-top:2px}
 .empty{padding:36px 0;color:var(--mut)}
+.monf,.dayf{margin:12px 0}
+.monf>summary,.dayf>summary,.fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+.monf>summary::-webkit-details-marker,.dayf>summary::-webkit-details-marker,.fold>summary::-webkit-details-marker{display:none}
+.monf>summary::before,.dayf>summary::before,.fold>summary::before{content:"▸";font-size:14px;transition:transform .15s}
+.monf[open]>summary::before,.dayf[open]>summary::before,.fold[open]>summary::before{transform:rotate(90deg)}
+.monf>summary{font-size:22px;font-weight:800;min-height:48px;border-bottom:2px solid var(--ink)}
+.dayf>summary{font-size:17px;font-weight:800;min-height:48px;color:var(--emd)}
+.monf>.fk{padding-inline-start:8px}
+.dayf>.fk{padding-inline-start:14px;border-inline-start:2px solid var(--line)}
+.mg{border:1.5px solid var(--line);border-radius:12px;margin:14px 0;overflow:hidden}
+.mh{padding:12px 16px;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;background:var(--card);border-bottom:1px solid var(--line)}
+.mh b{font-size:19px;line-height:1.3}
+.mh span{color:var(--mut);font-size:14px}
+.fold>summary{padding:10px 16px;font-weight:700;color:var(--emd);min-height:44px}
+.fold+.fold{border-top:1px solid var(--line)}
+.fb{padding:0 16px 14px}
+.sumtxt{white-space:pre-wrap;font-size:16px;margin:10px 0 14px;max-width:80ch}
+.sumtxt.err{color:#c62844;cursor:default}
+.fb label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:14px;color:var(--mut)}
+.fb input{min-height:40px;border-radius:8px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px;font-size:16px;flex:1 1 220px;max-width:420px}
+.tools{display:flex;flex-wrap:wrap;gap:8px}
+.tools button{min-height:40px;font-size:14px}
 .bar{position:fixed;inset:auto 0 0 0;background:var(--card);border-top:1.5px solid var(--line);padding:10px max(4vw,14px) calc(10px + env(safe-area-inset-bottom))}
 .bar form{display:flex;gap:10px;max-width:1240px;margin:0 auto}
 .bar textarea{flex:1;min-height:46px;max-height:120px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);padding:10px;font-size:16px}
@@ -97,13 +119,13 @@ main{padding:6px max(4vw,14px) 120px;max-width:1240px;margin:0 auto}
     </select>
     <button id="aiBtn">AI 翻译</button>
     <button id="glossBtn">词库</button>
-    <button id="copy">复制全部</button>
-    <button id="save">导出文本</button>
+    <button id="newm">新会议</button>
+    <button id="copy">复制本场</button>
+    <button id="save">导出本场</button>
     <button id="clear">清空</button>
   </div>
 </section>
 <main>
-  <div class="row head"><div>English</div><div class="zh">中文翻译</div></div>
   <div id="list"></div>
   <div class="empty" id="empty">还没有内容。点麦克风说话，或在下面输入框打字翻译。<br>不管说的是英文还是中文，左边都显示英文，右边都显示中文。<br>轮到你说中文时，点「我说中文」；对方开始说英文时，点「对方说英文」。电脑上也可以按<b>空格键</b>切换。</div>
 </main>
@@ -138,7 +160,36 @@ let items=[];
 try{items=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
 try{const s=JSON.parse(localStorage.getItem(KEY+'-opt')||'{}');if(s.lang)$('lang').value=s.lang}catch(e){}
 const saveOpt=()=>{try{localStorage.setItem(KEY+'-opt',JSON.stringify({lang:$('lang').value}))}catch(e){}};
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(items.slice(-500)))}catch(e){}};
+const MKEY=KEY+'-meetings',GAP=90*60*1000;
+let meetings=[],forceNew=false,fullWarned=false;
+try{meetings=JSON.parse(localStorage.getItem(MKEY)||'[]')}catch(e){}
+if(!Array.isArray(items))items=[];
+if(!Array.isArray(meetings))meetings=[];
+const openRec=new Set(),openSum=new Set(),openMon=new Set(),openDay=new Set();
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const day=ts=>{const d=new Date(ts);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()};
+const monKey=ts=>{const d=new Date(ts);return d.getFullYear()+'-'+(d.getMonth()+1)};
+const part=h=>h<12?'上午':h<18?'下午':'晚上';
+const WK='日一二三四五六';
+const cur=()=>meetings[meetings.length-1];
+/* 旧记录按时间间隔自动分成会议 */
+{
+  const byId=new Map(meetings.map(m=>[m.id,m]));let c=null;
+  for(const it of items){
+    if(it.mid&&byId.has(it.mid)){c=byId.get(it.mid);continue}
+    if(!c||it.ts-c.end>GAP||it.ts<c.start-60000||day(it.ts)!==day(c.end)){c={id:uid(),start:it.ts,end:it.ts,title:'',sum:'',sumN:0};meetings.push(c);byId.set(c.id,c)}
+    it.mid=c.id;if(it.ts>c.end)c.end=it.ts;
+  }
+  for(const m of meetings)if(m.sumState==='wait')m.sumState='';
+}
+function save(){
+  if(items.length>3000)items=items.slice(-3000);
+  const live=new Set(items.map(x=>x.mid));
+  meetings=meetings.filter(m=>live.has(m.id)||m.sum);
+  try{localStorage.setItem(KEY,JSON.stringify(items));localStorage.setItem(MKEY,JSON.stringify(meetings))}
+  catch(e){if(!fullWarned){fullWarned=true;toast('本机存储快满了，请删除一些旧会议')}}
+}
 const toast=t=>{const el=$('toast');el.textContent=t;el.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('on'),1800)};
 const hhmm=ts=>{const d=new Date(ts);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 const LANG={en:'EN',zh:'中','zh-CN':'中',hi:'हिं',ar:'عربي'};
@@ -199,7 +250,7 @@ async function deepseek(messages,maxTok){
   return JSON.parse(j.choices[0].message.content);
 }
 async function aiTranslate(it){
-  const ctx=items.filter(x=>x.state==='done'&&x.ts<it.ts).slice(-5).map(x=>x.en||x.src).join('\n');
+  const ctx=items.filter(x=>x.state==='done'&&x.mid===it.mid&&x.ts<it.ts).slice(-5).map(x=>x.en||x.src).join('\n');
   const terms=glossList().map(([a,b])=>a+' → '+b).join('\n');
   const sys='你是商务会议的专业口译员，行业背景是中东地区的新能源与工程项目（光伏、储能、EPC 等）。输入是语音识别得到的一段话，说话人多为印度或中东口音的英语，也可能是中文普通话，偶尔夹杂印地语。语音识别会有错词、漏词、把术语或人名听错，请结合上下文推断真实意思。\n只返回 JSON：{"lang":"en|zh|hi|mixed","en":"...","zh":"..."}\n- en：通顺、正确的英文。原话是英文时，修正识别错误、去掉 uh/um/yeah yeah 等口头语和重复，但保持说话人的原意和原来的语序，不要扩写；原话是中文或印地语时，给出英文翻译。\n- zh：准确、自然的简体中文翻译，按原句的顺序翻，不要随意调换信息的前后位置；原话是中文时，zh 就是整理后的原话。\n- 数字、金额、日期、公司名、人名、项目名要准确，英文缩写（EPC、BESS、PPA、PV、MW、GW 等）保留不译。';
   const user=(terms?'术语和纠错表（左边是常被听错或需要固定译法的词）：\n'+terms+'\n\n':'')+(ctx?'前文（只用来理解上下文，不要翻译）：\n'+ctx+'\n\n':'')+'要处理的这段话：\n'+(it.clean||it.src);
@@ -256,19 +307,162 @@ function rowEl(it){
   r.append(o,cell('zh',it.zh,it));
   return r;
 }
-function render(){list.replaceChildren(...items.map(rowEl));$('empty').style.display=items.length?'none':''}
+const when=m=>{const d=new Date(m.start);return (d.getMonth()+1)+'月'+d.getDate()+'日 周'+WK[d.getDay()]+' '+part(d.getHours())+' '+hhmm(m.start)+'–'+hhmm(m.end)};
+function btn(t,fn){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=fn;return b}
+function fill(rb,m){
+  const hd=document.createElement('div');hd.className='row head';
+  const a=document.createElement('div');a.textContent='English';const b=document.createElement('div');b.className='zh';b.textContent='中文翻译';hd.append(a,b);
+  rb.replaceChildren(hd,...items.filter(x=>x.mid===m.id).map(rowEl));rb.dataset.f='1';
+}
+function groupEl(m){
+  const its=items.filter(x=>x.mid===m.id);
+  const g=document.createElement('section');g.className='mg';g.id='g'+m.id;
+  const h=document.createElement('div');h.className='mh';
+  const t=document.createElement('b');t.id='t'+m.id;
+  t.textContent=m.title||(m===cur()&&want?'会议进行中…':m.sumState==='wait'?'正在命名…':its.filter(x=>x.state==='done').length<2?'短录音':'未命名会议');
+  const w=document.createElement('span');w.id='w'+m.id;w.textContent=when(m)+' · '+its.length+' 句';
+  h.append(t,w);
+  const sd=document.createElement('details');sd.className='fold';sd.open=openSum.has(m.id);
+  sd.addEventListener('toggle',()=>sd.open?openSum.add(m.id):openSum.delete(m.id));
+  const ss=document.createElement('summary');
+  ss.textContent='会议总结'+(m.sumState==='wait'?'（生成中…）':m.sum?'':m.sumState==='err'?'（没有生成）':'（未生成）');
+  const sb=document.createElement('div');sb.className='fb';
+  const lab=document.createElement('label');lab.append('会议名称');
+  const inp=document.createElement('input');inp.value=m.title||'';inp.placeholder='例如 OQA meeting';
+  inp.addEventListener('change',()=>{m.title=inp.value.trim();m.named=!!m.title;save();t.textContent=m.title||'未命名会议'});
+  lab.append(inp);
+  const p=document.createElement('div');p.className='sumtxt';
+  if(m.sumState==='wait')p.textContent='正在根据会议记录生成总结…';
+  else if(m.sum)p.textContent=m.sum;
+  else if(m.sumState==='err'){p.classList.add('err');p.textContent=m.err||'总结生成失败，点下面的按钮再试'}
+  else p.textContent='这场会议还没有总结。';
+  const tools=document.createElement('div');tools.className='tools';
+  const del=btn('删除这场',()=>{
+    if(!del.dataset.sure){del.dataset.sure='1';del.textContent='再点一次确认删除';setTimeout(()=>{delete del.dataset.sure;del.textContent='删除这场'},3000);return}
+    items=items.filter(x=>x.mid!==m.id);meetings=meetings.filter(x=>x!==m);save();render();toast('已删除');
+  });
+  tools.append(btn(m.sum?'重新生成总结':'生成总结',()=>summarize(m)),btn('复制总结和记录',()=>copyMeeting(m)),del);
+  sb.append(lab,p,tools);sd.append(ss,sb);
+  const rd=document.createElement('details');rd.className='fold';rd.id='d'+m.id;rd.open=openRec.has(m.id);
+  const rs=document.createElement('summary');rs.id='c'+m.id;rs.textContent='会议记录（'+its.length+' 句）';
+  const rb=document.createElement('div');rb.className='fb';rb.id='b'+m.id;
+  if(rd.open)fill(rb,m);
+  rd.addEventListener('toggle',()=>{if(rd.open){openRec.add(m.id);if(!rb.dataset.f)fill(rb,m)}else openRec.delete(m.id)});
+  rd.append(rs,rb);
+  g.append(h,sd,rd);
+  return g;
+}
+function fold(cls,set,key,label,kids){
+  const d=document.createElement('details');d.className=cls;d.open=set.has(key);
+  d.addEventListener('toggle',()=>d.open?set.add(key):set.delete(key));
+  const s=document.createElement('summary');s.textContent=label;
+  const b=document.createElement('div');b.className='fk';b.append(...kids);
+  d.append(s,b);return d;
+}
+function render(){
+  const mons=new Map();
+  for(const m of meetings.slice().reverse()){
+    const mk=monKey(m.start),dk=day(m.start);
+    if(!mons.has(mk))mons.set(mk,new Map());
+    const days=mons.get(mk);if(!days.has(dk))days.set(dk,[]);
+    days.get(dk).push(m);
+  }
+  const out=[];
+  for(const [mk,days] of mons){
+    const d0=new Date(days.values().next().value[0].start);
+    let n=0;const dayEls=[];
+    for(const [dk,ms] of days){
+      n+=ms.length;const d=new Date(ms[0].start);
+      dayEls.push(fold('dayf',openDay,dk,(d.getMonth()+1)+'月'+d.getDate()+'日 周'+WK[d.getDay()]+'（'+ms.length+' 场会议）',ms.map(groupEl)));
+    }
+    out.push(fold('monf',openMon,mk,d0.getFullYear()+'年'+(d0.getMonth()+1)+'月（'+n+' 场会议）',dayEls));
+  }
+  list.replaceChildren(...out);$('empty').style.display=meetings.length?'none':'';
+}
+function redraw(m){const old=$('g'+m.id);if(old)old.replaceWith(groupEl(m));else render()}
+function heads(m){
+  const n=items.filter(x=>x.mid===m.id).length;
+  const w=$('w'+m.id);if(w)w.textContent=when(m)+' · '+n+' 句';
+  const c=$('c'+m.id);if(c)c.textContent='会议记录（'+n+' 句）';
+}
 function update(it){const el=$('r'+it.id);if(el)el.replaceWith(rowEl(it))}
-function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-200}
 
 async function add(text,heard){
   text=text.trim();if(!text||!/[\p{L}\p{N}]/u.test(text))return;
-  const stick=nearBottom();
-  const it={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),ts:Date.now(),src:text,clean:applyGloss(clean(text)),heard,state:'wait'};
-  items.push(it);list.append(rowEl(it));$('empty').style.display='none';
-  if(stick)window.scrollTo({top:document.body.scrollHeight});
+  const now=Date.now();let m=cur();
+  const it={id:uid(),ts:now,src:text,clean:applyGloss(clean(text)),heard,state:'wait'};
+  let stick=true;
+  if(!m||forceNew||now-m.end>GAP||day(now)!==day(m.end)){
+    const prev=m;
+    m={id:uid(),start:now,end:now,title:'',sum:'',sumN:0};meetings.push(m);forceNew=false;
+    if(prev){openRec.delete(prev.id);if(needsSum(prev))summarize(prev)}
+    openRec.add(m.id);openMon.add(monKey(now));openDay.add(day(now));
+    it.mid=m.id;items.push(it);render();
+  }else{
+    m.end=now;it.mid=m.id;items.push(it);
+    if(want)openRec.add(m.id);
+    const b=$('b'+m.id),d=$('d'+m.id);
+    if(b&&d&&d.open&&b.dataset.f){
+      const last=b.lastElementChild;stick=!last||last.getBoundingClientRect().bottom<window.innerHeight+150;
+      b.append(rowEl(it));
+    }else redraw(m);
+    heads(m);
+  }
+  $('empty').style.display='none';
+  const r=$('r'+it.id);if(stick&&r&&r.offsetParent)r.scrollIntoView({block:'end'});
+  save();
   try{await translateItem(it)}catch(e){it.state='err';it.err=lastErr||String(e&&e.message||e)}
   update(it);save();
-  if(stick)window.scrollTo({top:document.body.scrollHeight});
+}
+
+/* ---------- 会议总结（用 DeepSeek） ---------- */
+function needsSum(m){const n=items.filter(x=>x.mid===m.id&&x.state==='done').length;return n>=2&&n!==m.sumN&&m.sumState!=='wait'}
+async function summarize(m){
+  if(m.sumState==='wait')return;
+  if(!dsKey){m.sumState='err';m.err='生成总结要用 AI：点上面的「AI 翻译」填入 DeepSeek 密钥，再点「生成总结」。';redraw(m);return}
+  const its=items.filter(x=>x.mid===m.id&&x.state==='done');
+  if(!its.length){m.sumState='err';m.err='这场还没有翻译好的内容';redraw(m);return}
+  m.sumState='wait';redraw(m);
+  try{
+    let text=its.map(x=>'['+hhmm(x.ts)+'] '+(x.en||x.src)).join('\n');
+    if(text.length>36000){
+      const parts=[];let c='';
+      for(const l of text.split('\n')){if(c.length+l.length>30000){parts.push(c);c=''}c+=l+'\n'}
+      if(c)parts.push(c);
+      const notes=[];
+      for(let i=0;i<parts.length;i++){
+        const v=await deepseek([{role:'user',content:'下面是一场商务会议录音转写的第 '+(i+1)+'/'+parts.length+' 段（可能有识别错误和重复）。请用简体中文列出这一段的要点：对方介绍的情况、项目和规模、时间节点、提出的要求或建议、双方的承诺和待办。人名、公司名、数字保持准确。只返回 JSON：{"notes":"..."}\n\n'+parts[i]}],1500);
+        notes.push(String(v.notes||''));
+      }
+      text='（录音较长，以下是分段整理的要点）\n'+notes.join('\n\n');
+    }
+    const prompt='你是会议秘书。下面是一场商务会议的录音转写（可能有语音识别错误、重复和闲聊，请忽略无关内容）。\n只返回 JSON：{"title":"...","summary":"..."}\ntitle：简短的英文会议名，用对方公司名或会议主题命名，例如 "OQA meeting"，不超过 4 个词；如果内容只是测试或与工作无关，写 "Test recording"。\nsummary：简体中文的简短会议总结，5 到 8 条要点，每条一行，以"· "开头，涵盖对方介绍的情况、项目与时间节点、对方提出的要求或建议、双方约定的下一步。人名、公司名、数字保持准确，不要编造转写里没有的内容。\n会议时间：'+when(m)+'\n转写：\n'+text;
+    const v=await deepseek([{role:'user',content:prompt}],1500);
+    let sum=v.summary||v['总结'];
+    if(Array.isArray(sum))sum=sum.map(x=>'· '+String(x).replace(/^[·•\-\s]+/,'')).join('\n');
+    sum=String(sum||'').trim();
+    if(!sum)throw new Error('DeepSeek 没有返回总结');
+    m.sum=sum;
+    const ti=String(v.title||'').trim();
+    if(!m.named&&ti)m.title=ti.slice(0,60);
+    m.sumN=its.length;m.sumState='done';delete m.err;
+  }catch(e){m.sumState='err';m.err='总结生成失败（'+String(e&&e.message||e)+'），点「生成总结」再试'}
+  save();redraw(m);
+}
+async function finish(){
+  const m=cur();if(!m)return;
+  openRec.delete(m.id);redraw(m);
+  await sleep(2500);
+  let k=0;while(items.some(x=>x.mid===m.id&&x.state==='wait')&&k++<120)await sleep(1000);
+  if(want||!needsSum(m))return;
+  if(!dsKey){redraw(m);return}
+  setStatus('已停止','正在生成会议总结…');
+  await summarize(m);
+  if(!want)setStatus('已停止',m.sumState==='done'?'总结已生成，点「会议总结」查看':'点麦克风继续');
+}
+function copyMeeting(m){
+  const t=exportText(m);if(!t){toast('还没有内容');return}
+  navigator.clipboard.writeText(t).then(()=>toast('已复制'),()=>toast('复制失败'));
 }
 async function retry(it){it.state='wait';update(it);try{await translateItem(it)}catch(e){it.state='err';it.err=lastErr||String(e&&e.message||e)}update(it);save()}
 
@@ -420,8 +614,8 @@ async function showMic(){
     }else{el.textContent='正在用的麦克风：'+(label||'系统默认');el.style.color='var(--mut)';el.style.fontWeight='400'}
   }catch(e){el.textContent=''}
 }
-function startRec(){if(!SR)return;want=true;running=false;kickAt=0;kick();showMic()}
-function stopRec(){want=false;running=false;tryCommit(true);try{rec&&rec.stop()}catch(e){}mic.classList.remove('on');setStatus('已停止','点麦克风继续')}
+function startRec(){if(!SR)return;want=true;running=false;kickAt=0;const m=cur();if(m&&!forceNew&&Date.now()-m.end<=GAP&&day(Date.now())===day(m.end)){openRec.add(m.id);redraw(m)}kick();showMic()}
+function stopRec(){want=false;running=false;tryCommit(true);try{rec&&rec.stop()}catch(e){}mic.classList.remove('on');setStatus('已停止','点麦克风继续');finish()}
 
 if(!SR){setStatus('这个浏览器不支持语音识别','iPhone 请用 Safari 打开；电脑请用 Chrome；现在可以打字翻译');mic.style.opacity=.4}
 else if(location.protocol==='file:'){setStatus('点麦克风开始','第一次会问麦克风权限，点"允许"')}
@@ -439,17 +633,25 @@ syncWho();
 
 /* ---------- 其他 ---------- */
 function speak(text,lang){if(want){toast('录音中朗读会被录进去，先停止录音');return}speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=lang;speechSynthesis.speak(u)}
-function exportText(){
-  return items.filter(x=>x.state==='done').map(x=>'['+hhmm(x.ts)+'] '+(x.en||x.src)+'\n中：'+x.zh).join('\n\n');
+function exportText(m){
+  if(!m)return '';
+  const rows=items.filter(x=>x.mid===m.id&&x.state==='done').map(x=>'['+hhmm(x.ts)+'] '+(x.en||x.src)+'\n中：'+x.zh);
+  const out=[(m.title||'未命名会议')+' · '+when(m)];
+  if(m.sum)out.push('【会议总结】\n'+m.sum);
+  if(rows.length)out.push('【会议记录】\n'+rows.join('\n\n'));
+  return out.length<2?'':out.join('\n\n');
 }
-$('copy').onclick=async()=>{const t=exportText();if(!t){toast('还没有内容');return}try{await navigator.clipboard.writeText(t);toast('已复制')}catch(e){toast('复制失败')}};
-$('save').onclick=()=>{const t=exportText();if(!t){toast('还没有内容');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain;charset=utf-8'}));const d=new Date();a.download='翻译记录-'+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+hhmm(d).replace(':','')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
-$('clear').onclick=()=>{const b=$('clear');if(b.dataset.sure){items=[];save();render();delete b.dataset.sure;b.textContent='清空';return}b.dataset.sure='1';b.textContent='再点一次确认';setTimeout(()=>{delete b.dataset.sure;b.textContent='清空'},3000)};
+$('copy').onclick=()=>copyMeeting(cur());
+$('newm').onclick=()=>{forceNew=true;toast('接下来的内容会记入一场新会议')};
+$('save').onclick=()=>{const t=exportText(cur());if(!t){toast('还没有内容');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain;charset=utf-8'}));const d=new Date();a.download='翻译记录-'+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+hhmm(d).replace(':','')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
+$('clear').onclick=()=>{const b=$('clear');if(b.dataset.sure){items=[];meetings=[];save();render();delete b.dataset.sure;b.textContent='清空';return}b.dataset.sure='1';b.textContent='再点一次确认';setTimeout(()=>{delete b.dataset.sure;b.textContent='清空'},3000)};
 $('f').onsubmit=e=>{e.preventDefault();const v=$('txt').value;$('txt').value='';for(const s of sentences(v))add(s)};
 $('txt').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('f').requestSubmit()}};
 
-render();selfTest();
-for(const it of items)if(it.state==='wait'){it.state='err';update(it)}
+for(const it of items)if(it.state==='wait'){it.state='err';it.err='上次没翻完'}
+openMon.add(monKey(Date.now()));openDay.add(day(Date.now()));
+save();render();selfTest();
+(async()=>{if(!dsKey)return;for(const m of meetings.slice().reverse()){if(want&&m===cur())continue;if(!m.sum&&m.sumState!=='err'&&needsSum(m))await summarize(m)}})();
 }
 </script>
 </body>
