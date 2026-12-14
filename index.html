@@ -64,6 +64,7 @@ main{padding:6px max(4vw,14px) 120px;max-width:1240px;margin:0 auto}
 .mh{padding:12px 16px;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;background:var(--card);border-bottom:1px solid var(--line)}
 .mh b{font-size:19px;line-height:1.3}
 .mh span{color:var(--mut);font-size:14px}
+.mh .go{margin-inline-start:auto;min-height:38px;font-size:14px;border-color:var(--em);color:var(--emd)}
 .fold>summary{padding:10px 16px;font-weight:700;color:var(--emd);min-height:44px}
 .fold+.fold{border-top:1px solid var(--line)}
 .fb{padding:0 16px 14px}
@@ -166,6 +167,7 @@ try{meetings=JSON.parse(localStorage.getItem(MKEY)||'[]')}catch(e){}
 if(!Array.isArray(items))items=[];
 if(!Array.isArray(meetings))meetings=[];
 const openRec=new Set(),openSum=new Set(),openMon=new Set(),openDay=new Set();
+let target=null,activeId=null;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const day=ts=>{const d=new Date(ts);return d.getFullYear()+'-'+d.getMonth()+'-'+d.getDate()};
@@ -307,7 +309,7 @@ function rowEl(it){
   r.append(o,cell('zh',it.zh,it));
   return r;
 }
-const when=m=>{const d=new Date(m.start);return (d.getMonth()+1)+'月'+d.getDate()+'日 周'+WK[d.getDay()]+' '+part(d.getHours())+' '+hhmm(m.start)+'–'+hhmm(m.end)};
+const when=m=>{const d=new Date(m.start);return (d.getMonth()+1)+'月'+d.getDate()+'日 周'+WK[d.getDay()]+' '+part(d.getHours())+' '+hhmm(m.start)+'–'+(day(m.end)!==day(m.start)?((new Date(m.end).getMonth()+1)+'月'+new Date(m.end).getDate()+'日 '):'')+hhmm(m.end)};
 function btn(t,fn){const b=document.createElement('button');b.type='button';b.textContent=t;b.onclick=fn;return b}
 function fill(rb,m){
   const hd=document.createElement('div');hd.className='row head';
@@ -321,7 +323,8 @@ function groupEl(m){
   const t=document.createElement('b');t.id='t'+m.id;
   t.textContent=m.title||(m===cur()&&want?'会议进行中…':m.sumState==='wait'?'正在命名…':its.filter(x=>x.state==='done').length<2?'短录音':'未命名会议');
   const w=document.createElement('span');w.id='w'+m.id;w.textContent=when(m)+' · '+its.length+' 句';
-  h.append(t,w);
+  const go=btn(m.id===target?'正在接着录这场':'继续录这场',()=>resumeMeeting(m));go.className='go';
+  h.append(t,w,go);
   const sd=document.createElement('details');sd.className='fold';sd.open=openSum.has(m.id);
   sd.addEventListener('toggle',()=>sd.open?openSum.add(m.id):openSum.delete(m.id));
   const ss=document.createElement('summary');
@@ -389,10 +392,11 @@ function update(it){const el=$('r'+it.id);if(el)el.replaceWith(rowEl(it))}
 
 async function add(text,heard){
   text=text.trim();if(!text||!/[\p{L}\p{N}]/u.test(text))return;
-  const now=Date.now();let m=cur();
+  const now=Date.now();let m=(target&&meetings.find(x=>x.id===target))||cur();
   const it={id:uid(),ts:now,src:text,clean:applyGloss(clean(text)),heard,state:'wait'};
   let stick=true;
-  if(!m||forceNew||now-m.end>GAP||day(now)!==day(m.end)){
+  if(!m||forceNew||(m.id!==target&&(now-m.end>GAP||day(now)!==day(m.end)))){
+    target=null;
     const prev=m;
     m={id:uid(),start:now,end:now,title:'',sum:'',sumN:0};meetings.push(m);forceNew=false;
     if(prev){openRec.delete(prev.id);if(needsSum(prev))summarize(prev)}
@@ -408,7 +412,7 @@ async function add(text,heard){
     }else redraw(m);
     heads(m);
   }
-  $('empty').style.display='none';
+  $('empty').style.display='none';activeId=it.mid;
   const r=$('r'+it.id);if(stick&&r&&r.offsetParent)r.scrollIntoView({block:'end'});
   save();
   try{await translateItem(it)}catch(e){it.state='err';it.err=lastErr||String(e&&e.message||e)}
@@ -449,8 +453,15 @@ async function summarize(m){
   }catch(e){m.sumState='err';m.err='总结生成失败（'+String(e&&e.message||e)+'），点「生成总结」再试'}
   save();redraw(m);
 }
+function resumeMeeting(m){
+  forceNew=false;target=m.id;
+  openRec.add(m.id);openMon.add(monKey(m.start));openDay.add(day(m.start));
+  render();
+  toast('接下来的录音会接在「'+(m.title||'这场会议')+'」后面');
+  if(SR&&!want)startRec();
+}
 async function finish(){
-  const m=cur();if(!m)return;
+  const m=meetings.find(x=>x.id===activeId)||cur();target=null;if(!m)return;
   openRec.delete(m.id);redraw(m);
   await sleep(2500);
   let k=0;while(items.some(x=>x.mid===m.id&&x.state==='wait')&&k++<120)await sleep(1000);
@@ -617,7 +628,7 @@ async function showMic(){
     }else{el.textContent='正在用的麦克风：'+(label||'系统默认');el.style.color='var(--mut)';el.style.fontWeight='400'}
   }catch(e){el.textContent=''}
 }
-function startRec(){if(!SR)return;want=true;running=false;kickAt=0;const m=cur();if(m&&!forceNew&&Date.now()-m.end<=GAP&&day(Date.now())===day(m.end)){openRec.add(m.id);redraw(m)}kick();showMic()}
+function startRec(){if(!SR)return;want=true;running=false;kickAt=0;const m=(target&&meetings.find(x=>x.id===target))||cur();if(m&&!forceNew&&(m.id===target||(Date.now()-m.end<=GAP&&day(Date.now())===day(m.end)))){openRec.add(m.id);redraw(m)}kick();showMic()}
 function stopRec(){want=false;running=false;tryCommit(true);try{rec&&rec.stop()}catch(e){}mic.classList.remove('on');setStatus('已停止','点麦克风继续');finish()}
 
 if(!SR){setStatus('这个浏览器不支持语音识别','iPhone 请用 Safari 打开；电脑请用 Chrome；现在可以打字翻译');mic.style.opacity=.4}
@@ -645,7 +656,7 @@ function exportText(m){
   return out.length<2?'':out.join('\n\n');
 }
 $('copy').onclick=()=>copyMeeting(cur());
-$('newm').onclick=()=>{forceNew=true;toast('接下来的内容会记入一场新会议')};
+$('newm').onclick=()=>{forceNew=true;target=null;toast('接下来的内容会记入一场新会议')};
 $('save').onclick=()=>{const t=exportText(cur());if(!t){toast('还没有内容');return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain;charset=utf-8'}));const d=new Date();a.download='翻译记录-'+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'-'+hhmm(d).replace(':','')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)};
 $('clear').onclick=()=>{const b=$('clear');if(b.dataset.sure){items=[];meetings=[];save();render();delete b.dataset.sure;b.textContent='清空';return}b.dataset.sure='1';b.textContent='再点一次确认';setTimeout(()=>{delete b.dataset.sure;b.textContent='清空'},3000)};
 $('f').onsubmit=e=>{e.preventDefault();const v=$('txt').value;$('txt').value='';for(const s of sentences(v))add(s)};
