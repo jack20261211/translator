@@ -449,10 +449,10 @@ async function summarize(m){
       }
       text='（录音较长，以下是分段整理的要点）\n'+notes.join('\n\n');
     }
-    const prompt='你是会议秘书。下面是一场商务会议的录音转写（可能有语音识别错误、重复和闲聊，请忽略无关内容）。\n只返回 JSON：{"title":"...","summary":"..."}\ntitle：简短的英文会议名，用对方公司名或会议主题命名，例如 "OQA meeting"，不超过 4 个词；如果内容只是测试或与工作无关，写 "Test recording"。\nsummary：简体中文的简短会议总结，5 到 8 条要点，每条一行，以"· "开头，涵盖对方介绍的情况、项目与时间节点、对方提出的要求或建议、双方约定的下一步。人名、公司名、数字保持准确，不要编造转写里没有的内容。\n会议时间：'+when(m)+'\n转写：\n'+text;
+    const prompt='你是会议秘书。下面是一场商务会议的录音转写（可能有语音识别错误、重复和闲聊，请忽略无关内容）。\n只返回 JSON：{"title":"...","summary":"..."}\ntitle：简短的英文会议名，用对方公司名或会议主题命名，例如 "OQA meeting"，不超过 4 个词；如果内容只是测试或与工作无关，写 "Test recording"。\nsummary：简体中文的会议纪要，写成完整的一段话，不分条、不换行、不加符号，100 到 150 字。只写重点：会议日期和对方是谁、对方的关键情况、我方的主要机会、下一步。说人话，逻辑清楚，不写寒暄、闲聊和废话。人名、公司名、数字保持准确，不要编造转写里没有的内容。\n会议时间：'+when(m)+'\n转写：\n'+text;
     const v=await deepseek([{role:'user',content:prompt}],1500);
     let sum=v.summary||v['总结'];
-    if(Array.isArray(sum))sum=sum.map(x=>'· '+String(x).replace(/^[·•\-\s]+/,'')).join('\n');
+    if(Array.isArray(sum))sum=sum.map(x=>String(x).replace(/^[·•\-\s]+/,'')).join('');
     sum=String(sum||'').trim();
     if(!sum)throw new Error('DeepSeek 没有返回总结');
     m.sum=sum;
