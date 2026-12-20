@@ -28,12 +28,13 @@ select{min-height:44px;border-radius:10px;border:1.5px solid var(--line);backgro
 #mic svg{width:30px;height:30px}
 #mic.on{background:#e0304e;animation:pulse 1.4s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 0 #e0304e88}70%{box-shadow:0 0 0 14px #e0304e00}100%{box-shadow:0 0 0 0 #e0304e00}}
-.st{flex:1 1 260px}
-.st b{font-size:17px}
-.st .s{color:var(--mut);font-size:14px;margin-inline-start:8px}
-#live{margin-top:4px;font-size:16px;opacity:.8;min-height:1.4em}
+.st{flex:1 1 420px}
+.st b{font-size:13px;color:var(--mut)}
+.st .s{color:var(--mut);font-size:12px;margin-inline-start:8px}
+#live{margin-top:4px;font-size:18px;line-height:1.45;min-height:1.4em;max-height:40vh;overflow-y:auto}
 #liveZh{font-size:18px;font-weight:600;color:var(--emd);min-height:1.4em}
-.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opts{display:flex;flex-wrap:wrap;gap:6px}
+.opts button{min-height:32px;padding:0 10px;font-size:13px;border-radius:8px}
 .who{display:flex;border:2px solid #0b0b0b;border-radius:12px;overflow:hidden;flex:none}
 .who button{border:0;border-radius:0;min-height:52px;padding:0 18px;font-size:17px;background:var(--bg)}
 .who button.on{background:#0b0b0b;color:#fff}
@@ -571,7 +572,7 @@ let sessFull='',sessLang='en-IN',committed=0,idleTimer=0;
 function pendingText(){return sessFull.slice(committed)}
 function showPending(){
   const t=pendingText().trim();
-  $('live').textContent=t;
+  $('live').textContent=t;$('live').scrollTop=$('live').scrollHeight;
   if(t)liveTranslate(t);else{liveSeq++;$('liveZh').replaceChildren();if(liveCache.size>300)liveCache.clear()}
 }
 function commitUpTo(n){
